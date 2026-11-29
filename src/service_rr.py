@@ -1,8 +1,9 @@
 """
 service_rr.py — валидация данных для модуля rr_calc (рыночный риск).
 """
+
 import re
-from typing import Dict, List, Optional, Set, Tuple, Any
+
 import pandas as pd
 
 # 1. Конфигурация
@@ -26,7 +27,7 @@ SOURCE_TITLES = {
     0: "Прочие таблицы",
 }
 
-EXPECTED_COLUMNS_BY_TABLE: Dict[str, List[str]] = {
+_RAW_EXPECTED_COLUMNS: dict[str, str] = {
     "f0409634": (
         "adb_id adb_update_timestamp pos_date cur_name cur_code cb_rate "
         "balance_position_cur deriv_position_cur reserve_position_cur "
@@ -35,23 +36,22 @@ EXPECTED_COLUMNS_BY_TABLE: Dict[str, List[str]] = {
         "capital ovp_base_cap_curr ovp_msfo_corr_curr corr_base_cap_curr "
         "ovp_main_cap_curr corr_main_cap_curr ovp_own_cap_curr corr_own_cap_curr "
         "insertdate"
-    ).split(),
+    ),
     "allcurvesquotes": (
-        "batch_ref rep_part_num value_date itemtype source name quotetype date "
-        "ask bid mid close low high last isin bb_unique reuters oper_date"
-    ).split(),
+        "batch_ref rep_part_num value_date itemtype source name quotetype date ask bid mid close low high last isin bb_unique reuters oper_date"
+    ),
     "livetrades": (
         "batch_ref rep_part_num value_date trade_id product_id product_type "
         "product_extendedtype product_subtype tradestatus quantity book trade_date "
         "book_legal_entity vtb_pricername counterparty_short_name maturity_date "
         "trade_currency notional_currency product_description "
         "trade_keyword_sourcesystemid npv npv_base oper_date"
-    ).split(),
+    ),
     "mortage_amortization": (
         "batch_ref rep_part_num value_date position_date calypso_id "
         "amortization_date amortization_contractual amortization_modelled "
         "oper_date processed_ts"
-    ).split(),
+    ),
     "securities_positions": (
         "batch_ref rep_part_num value_date position_id book product_type "
         "product_code_isin product_code_bb_unique position_quantity "
@@ -72,7 +72,7 @@ EXPECTED_COLUMNS_BY_TABLE: Dict[str, List[str]] = {
         "pricer_price_bid_vd coupon coupon_frequency coupon_type next_coupon_date "
         "vtb_underlying_quotename pricer_price_ask_vd oper_date processed_ts "
         "partition_val"
-    ).split(),
+    ),
     "cbonds_stocks": (
         "id announced_volume begin_circulation_micex blue_chips currency "
         "emitent_id emitent_inn emitent_name_eng emitent_name_rus "
@@ -89,7 +89,7 @@ EXPECTED_COLUMNS_BY_TABLE: Dict[str, List[str]] = {
         "innovation_sector_end_date innovation_sector_flag sedol "
         "source_created_at source_updated_at underlying_stocks_full_id wkn cfi "
         "cbr_code"
-    ).split(),
+    ),
     "cbonds_emissions": """
         all_bond_types announced_volume_new bbgid bbgid_ticker bbgid_144a
         bbgid_composite bond_type cfi_code cfi_code_144a convertable
@@ -171,184 +171,397 @@ EXPECTED_COLUMNS_BY_TABLE: Dict[str, List[str]] = {
         underlying_class_name_eng underlying_instrument_code underlying_ticker
         usd_volume variable_rate_type_id vid_name_eng vid_name_rus operdate
         row_hash
-    """.split(),
+    """,
 }
 
-COLUMN_KINDS_BY_TABLE: Dict[str, Dict[str, str]] = {
+EXPECTED_COLUMNS_BY_TABLE: dict[str, list[str]] = {k: v.split() for k, v in _RAW_EXPECTED_COLUMNS.items()}
+
+COLUMN_KINDS_BY_TABLE: dict[str, dict[str, str]] = {
     "f0409634": {
-        "adb_id": "numeric", "adb_update_timestamp": "date", "pos_date": "date",
-        "cur_name": "string_code", "cur_code": "string_code", "cb_rate": "numeric",
-        "balance_position_cur": "numeric", "deriv_position_cur": "numeric",
-        "reserve_position_cur": "numeric", "bal_total_cap_prc": "numeric",
-        "bal_total_limit": "numeric", "urg_pfi_curr": "numeric",
-        "urg_other_curr": "numeric", "urg_h_risk_curr": "numeric",
-        "urg_insgn_curr": "numeric", "ovp_total_cap_prc": "numeric",
-        "ovp_total_limit": "numeric", "capital": "numeric",
-        "ovp_base_cap_curr": "numeric", "ovp_msfo_corr_curr": "numeric",
-        "corr_base_cap_curr": "numeric", "ovp_main_cap_curr": "numeric",
-        "corr_main_cap_curr": "numeric", "ovp_own_cap_curr": "numeric",
-        "corr_own_cap_curr": "numeric", "insertdate": "date",
+        "adb_id": "numeric",
+        "adb_update_timestamp": "date",
+        "pos_date": "date",
+        "cur_name": "string_code",
+        "cur_code": "string_code",
+        "cb_rate": "numeric",
+        "balance_position_cur": "numeric",
+        "deriv_position_cur": "numeric",
+        "reserve_position_cur": "numeric",
+        "bal_total_cap_prc": "numeric",
+        "bal_total_limit": "numeric",
+        "urg_pfi_curr": "numeric",
+        "urg_other_curr": "numeric",
+        "urg_h_risk_curr": "numeric",
+        "urg_insgn_curr": "numeric",
+        "ovp_total_cap_prc": "numeric",
+        "ovp_total_limit": "numeric",
+        "capital": "numeric",
+        "ovp_base_cap_curr": "numeric",
+        "ovp_msfo_corr_curr": "numeric",
+        "corr_base_cap_curr": "numeric",
+        "ovp_main_cap_curr": "numeric",
+        "corr_main_cap_curr": "numeric",
+        "ovp_own_cap_curr": "numeric",
+        "corr_own_cap_curr": "numeric",
+        "insertdate": "date",
     },
     "allcurvesquotes": {
-        "batch_ref": "string_code", "rep_part_num": "numeric", "value_date": "date",
-        "itemtype": "text", "source": "text", "name": "string_code",
-        "quotetype": "text", "date": "date", "ask": "numeric", "bid": "numeric",
-        "mid": "numeric", "close": "numeric", "low": "numeric", "high": "numeric",
-        "last": "numeric", "isin": "isin", "bb_unique": "text", "reuters": "text",
+        "batch_ref": "string_code",
+        "rep_part_num": "numeric",
+        "value_date": "date",
+        "itemtype": "text",
+        "source": "text",
+        "name": "string_code",
+        "quotetype": "text",
+        "date": "date",
+        "ask": "numeric",
+        "bid": "numeric",
+        "mid": "numeric",
+        "close": "numeric",
+        "low": "numeric",
+        "high": "numeric",
+        "last": "numeric",
+        "isin": "isin",
+        "bb_unique": "text",
+        "reuters": "text",
         "oper_date": "date",
     },
     "livetrades": {
-        "batch_ref": "string_code", "rep_part_num": "numeric", "value_date": "date",
-        "trade_id": "numeric", "product_id": "numeric", "product_type": "text",
-        "product_extendedtype": "text", "product_subtype": "text",
-        "tradestatus": "text", "quantity": "numeric", "book": "string_code",
-        "trade_date": "date", "book_legal_entity": "string_code",
-        "vtb_pricername": "text", "counterparty_short_name": "text",
-        "maturity_date": "date", "trade_currency": "currency",
-        "notional_currency": "currency", "product_description": "text",
-        "trade_keyword_sourcesystemid": "string_code", "npv": "numeric",
-        "npv_base": "numeric", "oper_date": "date",
+        "batch_ref": "string_code",
+        "rep_part_num": "numeric",
+        "value_date": "date",
+        "trade_id": "numeric",
+        "product_id": "numeric",
+        "product_type": "text",
+        "product_extendedtype": "text",
+        "product_subtype": "text",
+        "tradestatus": "text",
+        "quantity": "numeric",
+        "book": "string_code",
+        "trade_date": "date",
+        "book_legal_entity": "string_code",
+        "vtb_pricername": "text",
+        "counterparty_short_name": "text",
+        "maturity_date": "date",
+        "trade_currency": "currency",
+        "notional_currency": "currency",
+        "product_description": "text",
+        "trade_keyword_sourcesystemid": "string_code",
+        "npv": "numeric",
+        "npv_base": "numeric",
+        "oper_date": "date",
     },
     "mortage_amortization": {
-        "batch_ref": "string_code", "rep_part_num": "numeric", "value_date": "date",
-        "position_date": "date", "calypso_id": "numeric",
-        "amortization_date": "date", "amortization_contractual": "numeric",
-        "amortization_modelled": "numeric", "oper_date": "date",
+        "batch_ref": "string_code",
+        "rep_part_num": "numeric",
+        "value_date": "date",
+        "position_date": "date",
+        "calypso_id": "numeric",
+        "amortization_date": "date",
+        "amortization_contractual": "numeric",
+        "amortization_modelled": "numeric",
+        "oper_date": "date",
         "processed_ts": "date",
     },
     "securities_positions": {
-        "batch_ref": "string_code", "rep_part_num": "numeric", "value_date": "date",
-        "position_id": "numeric", "book": "string_code", "product_type": "text",
-        "product_code_isin": "isin", "product_code_bb_unique": "text",
-        "position_quantity": "numeric", "product_description": "text",
-        "trade_currency": "currency", "vtb_nominal": "numeric",
-        "current_notional": "numeric", "quote_name": "text",
-        "contract_size": "numeric", "contract_expiry": "date",
-        "contract_exchange": "text", "contract_name": "text",
-        "amortizing_structure": "text", "counterparty_short_name": "text",
-        "maturity_date": "date", "underlying_product_code_isin": "isin",
-        "processing_org_short_name": "text", "trade_settle_date": "date",
-        "vtb_strike": "numeric", "vtb_underlying_quotetype": "text",
+        "batch_ref": "string_code",
+        "rep_part_num": "numeric",
+        "value_date": "date",
+        "position_id": "numeric",
+        "book": "string_code",
+        "product_type": "text",
+        "product_code_isin": "isin",
+        "product_code_bb_unique": "text",
+        "position_quantity": "numeric",
+        "product_description": "text",
+        "trade_currency": "currency",
+        "vtb_nominal": "numeric",
+        "current_notional": "numeric",
+        "quote_name": "text",
+        "contract_size": "numeric",
+        "contract_expiry": "date",
+        "contract_exchange": "text",
+        "contract_name": "text",
+        "amortizing_structure": "text",
+        "counterparty_short_name": "text",
+        "maturity_date": "date",
+        "underlying_product_code_isin": "isin",
+        "processing_org_short_name": "text",
+        "trade_settle_date": "date",
+        "vtb_strike": "numeric",
+        "vtb_underlying_quotetype": "text",
         "vtb_future_contract_ctd_isin": "isin",
         "vtb_future_contract_ctd_maturity_date": "date",
         "vtb_future_contract_ctd_current_rate": "numeric",
-        "settle_cur": "currency", "underlying_security": "text",
+        "settle_cur": "currency",
+        "underlying_security": "text",
         "vtb_bond_coupon_type": "text",
         "vtb_bond_coupon_next_change_date": "date",
         "vtb_bond_nearest_offer_date": "date",
         "vtb_bond_nearest_offer_type": "text",
-        "issuer_attr_inn": "string_code", "issuer_attr_siebel_code": "string_code",
-        "issuer_attr_ogress_code": "string_code", "issuer": "text",
-        "vtb_mdi_usage_dis": "text", "vtb_mdi_usage_for": "text",
-        "vtb_mdi_usage_vol": "text",  
+        "issuer_attr_inn": "string_code",
+        "issuer_attr_siebel_code": "string_code",
+        "issuer_attr_ogress_code": "string_code",
+        "issuer": "text",
+        "vtb_mdi_usage_dis": "text",
+        "vtb_mdi_usage_for": "text",
+        "vtb_mdi_usage_vol": "text",
         "vtb_cb_assets": "numeric",
-        "vtb_cb_liabilities": "numeric", "vtb_commodity_resetquotename": "text",
-        "trade_price": "numeric", "vtb_sg_ctd_factor": "numeric",
-        "vtb_underlying_price": "numeric", "is_buy_sell": "numeric",
-        "security_name": "text", "issuer_full_name": "text",
-        "book_legal_entity": "string_code", "quantity": "numeric",
-        "current_face_value": "numeric", "nominal": "numeric",
-        "pricer_price_bid_vd": "numeric", "coupon": "numeric",
-        "coupon_frequency": "text", "coupon_type": "text",
-        "next_coupon_date": "date", "vtb_underlying_quotename": "text",
-        "pricer_price_ask_vd": "numeric", "oper_date": "date",
-        "processed_ts": "date", "partition_val": "text",
+        "vtb_cb_liabilities": "numeric",
+        "vtb_commodity_resetquotename": "text",
+        "trade_price": "numeric",
+        "vtb_sg_ctd_factor": "numeric",
+        "vtb_underlying_price": "numeric",
+        "is_buy_sell": "numeric",
+        "security_name": "text",
+        "issuer_full_name": "text",
+        "book_legal_entity": "string_code",
+        "quantity": "numeric",
+        "current_face_value": "numeric",
+        "nominal": "numeric",
+        "pricer_price_bid_vd": "numeric",
+        "coupon": "numeric",
+        "coupon_frequency": "text",
+        "coupon_type": "text",
+        "next_coupon_date": "date",
+        "vtb_underlying_quotename": "text",
+        "pricer_price_ask_vd": "numeric",
+        "oper_date": "date",
+        "processed_ts": "date",
+        "partition_val": "text",
     },
     "cbonds_stocks": {
-        "id": "numeric", "announced_volume": "numeric",
-        "begin_circulation_micex": "date", "blue_chips": "numeric",
-        "currency": "numeric", "emitent_id": "numeric", "emitent_inn": "string_code",
-        "emitent_name_eng": "text", "emitent_name_rus": "text",
-        "end_circulation_micex": "date", "free_float": "numeric",
-        "isin": "string_code", "join_other": "numeric", "join_other_date": "date",
-        "join_other_id": "numeric", "kind_id": "numeric", "kod_micex": "text",
-        "micex": "numeric", "nominal_price": "numeric",
-        "number_of_emission": "text", "state_reg_number": "string_code",
-        "stock_full_name_eng": "text", "stock_full_name_rus": "text",
-        "stock_name_eng": "text", "stock_name_rus": "text",
-        "updating_date": "date", "date_of_registration": "date",
-        "conversion_ratio": "numeric", "row_hash": "string_code",
-        "operdate": "date", "country_id": "numeric", "country_name_eng": "text",
-        "country_name_rus": "text", "country_region_id": "numeric",
-        "country_subregion_id": "numeric", "created_at": "date",
-        "currency_name": "text", "cusip": "string_code",
-        "depositary_emitents_id": "numeric", "description_eng": "text",
-        "description_rus": "text", "emitent_full_name_eng": "text",
-        "emitent_full_name_rus": "text", "emitent_lei": "string_code",
+        "id": "numeric",
+        "announced_volume": "numeric",
+        "begin_circulation_micex": "date",
+        "blue_chips": "numeric",
+        "currency": "numeric",
+        "emitent_id": "numeric",
+        "emitent_inn": "string_code",
+        "emitent_name_eng": "text",
+        "emitent_name_rus": "text",
+        "end_circulation_micex": "date",
+        "free_float": "numeric",
+        "isin": "string_code",
+        "join_other": "numeric",
+        "join_other_date": "date",
+        "join_other_id": "numeric",
+        "kind_id": "numeric",
+        "kod_micex": "text",
+        "micex": "numeric",
+        "nominal_price": "numeric",
+        "number_of_emission": "text",
+        "state_reg_number": "string_code",
+        "stock_full_name_eng": "text",
+        "stock_full_name_rus": "text",
+        "stock_name_eng": "text",
+        "stock_name_rus": "text",
+        "updating_date": "date",
+        "date_of_registration": "date",
+        "conversion_ratio": "numeric",
+        "row_hash": "string_code",
+        "operdate": "date",
+        "country_id": "numeric",
+        "country_name_eng": "text",
+        "country_name_rus": "text",
+        "country_region_id": "numeric",
+        "country_subregion_id": "numeric",
+        "created_at": "date",
+        "currency_name": "text",
+        "cusip": "string_code",
+        "depositary_emitents_id": "numeric",
+        "description_eng": "text",
+        "description_rus": "text",
+        "emitent_full_name_eng": "text",
+        "emitent_full_name_rus": "text",
+        "emitent_lei": "string_code",
         "emitent_registration_country_eng": "text",
         "emitent_registration_country_id": "numeric",
         "emitent_registration_country_rus": "text",
         "innovation_sector_begin_date": "date",
-        "innovation_sector_end_date": "date", "innovation_sector_flag": "numeric",
-        "sedol": "string_code", "source_created_at": "date",
-        "source_updated_at": "date", "underlying_stocks_full_id": "numeric",
-        "wkn": "string_code", "cfi": "string_code", "cbr_code": "string_code",
+        "innovation_sector_end_date": "date",
+        "innovation_sector_flag": "numeric",
+        "sedol": "string_code",
+        "source_created_at": "date",
+        "source_updated_at": "date",
+        "underlying_stocks_full_id": "numeric",
+        "wkn": "string_code",
+        "cfi": "string_code",
+        "cbr_code": "string_code",
     },
     "cbonds_emissions": {
-        "isin_code": "isin", "isin_code_144a": "isin", "isin_code_3": "string_code",
-        "cfi_code": "string_code", "cfi_code_144a": "string_code",
-        "cusip_144a": "string_code", "cusip_regs": "string_code",
-        "state_reg_number": "string_code", "gov_program_state_reg_number": "string_code",
-        "common_code": "string_code", "common_code_144a": "string_code",
-        "dcc_code": "string_code", "dcc_code_144a": "string_code",
-        "emission_cbr_code": "string_code", "emission_wkn_code": "string_code",
-        "emission_wkn_code_144a": "string_code", "ndc_code": "string_code",
-        "sedol": "string_code", "reg_s": "string_code", "row_hash": "string_code",
-        "all_bond_types": "text", "number_of_emission": "text",
-        "number_of_emission_eng": "text", "number_of_emission_rus": "text",
-        "micex_shortname": "text", "cup": "text", "currency_name": "text",
-        "payment_currency_name": "text", "emitent_type": "numeric",
-        "formal_emitent_type": "numeric", "bond_type": "numeric",
-        "bond_class": "numeric", "bond_rank": "numeric", "cupon_period": "numeric",
-        "floating_rate": "numeric", "margin": "numeric", "floor": "numeric",
-        "perpetual": "numeric", "precision_emission": "numeric",
+        "isin_code": "isin",
+        "isin_code_144a": "isin",
+        "isin_code_3": "string_code",
+        "cfi_code": "string_code",
+        "cfi_code_144a": "string_code",
+        "cusip_144a": "string_code",
+        "cusip_regs": "string_code",
+        "state_reg_number": "string_code",
+        "gov_program_state_reg_number": "string_code",
+        "common_code": "string_code",
+        "common_code_144a": "string_code",
+        "dcc_code": "string_code",
+        "dcc_code_144a": "string_code",
+        "emission_cbr_code": "string_code",
+        "emission_wkn_code": "string_code",
+        "emission_wkn_code_144a": "string_code",
+        "ndc_code": "string_code",
+        "sedol": "string_code",
+        "reg_s": "string_code",
+        "row_hash": "string_code",
+        "all_bond_types": "text",
+        "number_of_emission": "text",
+        "number_of_emission_eng": "text",
+        "number_of_emission_rus": "text",
+        "micex_shortname": "text",
+        "cup": "text",
+        "currency_name": "text",
+        "payment_currency_name": "text",
+        "emitent_type": "numeric",
+        "formal_emitent_type": "numeric",
+        "bond_type": "numeric",
+        "bond_class": "numeric",
+        "bond_rank": "numeric",
+        "cupon_period": "numeric",
+        "floating_rate": "numeric",
+        "margin": "numeric",
+        "floor": "numeric",
+        "perpetual": "numeric",
+        "precision_emission": "numeric",
         "number_of_trades_on_issue_date": "numeric",
     },
 }
 
-CRITICAL_COLS_BY_TABLE: Dict[str, Set[str]] = {
+CRITICAL_COLS_BY_TABLE: dict[str, set[str]] = {
     "f0409634": {"adb_id", "pos_date", "cur_name", "cur_code", "insertdate"},
     "allcurvesquotes": {"batch_ref", "value_date", "name", "date", "oper_date"},
     "livetrades": {
-        "batch_ref", "value_date", "trade_id", "product_id", "trade_date",
-        "trade_currency", "npv", "npv_base", "oper_date",
+        "batch_ref",
+        "value_date",
+        "trade_id",
+        "product_id",
+        "trade_date",
+        "trade_currency",
+        "npv",
+        "npv_base",
+        "oper_date",
     },
     "mortage_amortization": {
-        "batch_ref", "value_date", "calypso_id", "amortization_date", "oper_date",
+        "batch_ref",
+        "value_date",
+        "calypso_id",
+        "amortization_date",
+        "oper_date",
     },
     "securities_positions": {
-        "value_date", "position_id", "book", "product_type",
-        "position_quantity", "trade_currency", "oper_date", "processed_ts",
+        "value_date",
+        "position_id",
+        "book",
+        "product_type",
+        "position_quantity",
+        "trade_currency",
+        "oper_date",
+        "processed_ts",
     },
     "cbonds_stocks": {
-        "id", "isin", "currency", "emitent_id", "stock_name_eng", "operdate",
+        "id",
+        "isin",
+        "currency",
+        "emitent_id",
+        "stock_name_eng",
+        "operdate",
     },
     "cbonds_emissions": {
-        "id", "isin_code", "currency_id", "emitent_id", "operdate", "row_hash",
+        "id",
+        "isin_code",
+        "currency_id",
+        "emitent_id",
+        "operdate",
+        "row_hash",
     },
 }
 
 NON_NEGATIVE_COLS = {"adb_id", "trade_id", "product_id", "rep_part_num", "calypso_id"}
 STRING_CODE_COLS = {"isin_code", "account", "dealnumber", "clientcode", "key", "instr_short", "row_hash", "mic", "book", "batch_ref"}
-CURRENCY_COLS = {"currency", "dealcurr", "paymentcurrency", "buycurrency", "sellcurrency", "cur", "curr", "nominal_currency", "price_currency", "trade_currency"}
+CURRENCY_COLS = {
+    "currency",
+    "dealcurr",
+    "paymentcurrency",
+    "buycurrency",
+    "sellcurrency",
+    "cur",
+    "curr",
+    "nominal_currency",
+    "price_currency",
+    "trade_currency",
+}
 ACCOUNT_COLS = {"account", "cashflowaccount", "demandaccnum", "obligaccnum"}
-NUMERIC_OVERRIDE_COLS = {"amount", "volume", "price", "value", "marketvalue", "nominal_value", "quantity", "lot", "npv", "npv_base", "ask", "bid", "mid", "close", "low", "high", "last", "capital", "cb_rate"}
+NUMERIC_OVERRIDE_COLS = {
+    "amount",
+    "volume",
+    "price",
+    "value",
+    "marketvalue",
+    "nominal_value",
+    "quantity",
+    "lot",
+    "npv",
+    "npv_base",
+    "ask",
+    "bid",
+    "mid",
+    "close",
+    "low",
+    "high",
+    "last",
+    "capital",
+    "cb_rate",
+}
 ALLOWED_TECH_DATES = {"1900-01-01", "1970-01-01", "2100-01-01", "5999-12-31", "9999-12-31"}
 
 _NAMED_ENTITY_COLS = {
-    "issuer", "clientname", "contragent", "companyname", "name_eng", "name_rus",
-    "stock_name_eng", "stock_name_rus", "stock_full_name_eng", "stock_full_name_rus",
-    "emitent_name_eng", "emitent_name_rus", "emitent_full_name_eng", "emitent_full_name_rus",
-    "security_name", "issuer_full_name", "product_description", "counterparty_short_name",
-    "description_eng", "description_rus", "contract_name", "vtb_pricername",
-    "quote_name", "vtb_underlying_quotename", "vtb_commodity_resetquotename",
-    "country_name_eng", "country_name_rus", "emitent_registration_country_eng",
-    "emitent_registration_country_rus", "kod_micex",
-    "number_of_emission", "number_of_emission_eng", "number_of_emission_rus",
-    "micex_shortname", "emitent_site_eng", "emitent_site_rus", "emitent_email",
+    "issuer",
+    "clientname",
+    "contragent",
+    "companyname",
+    "name_eng",
+    "name_rus",
+    "stock_name_eng",
+    "stock_name_rus",
+    "stock_full_name_eng",
+    "stock_full_name_rus",
+    "emitent_name_eng",
+    "emitent_name_rus",
+    "emitent_full_name_eng",
+    "emitent_full_name_rus",
+    "security_name",
+    "issuer_full_name",
+    "product_description",
+    "counterparty_short_name",
+    "description_eng",
+    "description_rus",
+    "contract_name",
+    "vtb_pricername",
+    "quote_name",
+    "vtb_underlying_quotename",
+    "vtb_commodity_resetquotename",
+    "country_name_eng",
+    "country_name_rus",
+    "emitent_registration_country_eng",
+    "emitent_registration_country_rus",
+    "kod_micex",
+    "number_of_emission",
+    "number_of_emission_eng",
+    "number_of_emission_rus",
+    "micex_shortname",
+    "emitent_site_eng",
+    "emitent_site_rus",
+    "emitent_email",
 }
 
 # 2. Вспомогательные функции
+
 
 def _detect_source_id(table_name: str) -> int:
     name = str(table_name).lower()
@@ -357,14 +570,17 @@ def _detect_source_id(table_name: str) -> int:
             return sid
     return 0
 
-def _resolve_schema_key(table_name: str) -> Optional[str]:
+
+def _resolve_schema_key(table_name: str) -> str | None:
     name = str(table_name).lower().strip()
     for k in EXPECTED_COLUMNS_BY_TABLE:
         if k in name:
             return k
     return None
 
+
 _NA_MARKERS = ["", "None", "none", "NONE", "NULL", "null", "NaN", "nan", "N/A", "n/a", '""', "''", "(None)", "(none)"]
+
 
 def _fix_unparsed_dollar_df(df: pd.DataFrame) -> pd.DataFrame:
     if len(df.columns) == 1 and "$" in str(df.columns[0]):
@@ -381,7 +597,10 @@ def _fix_unparsed_dollar_df(df: pd.DataFrame) -> pd.DataFrame:
         return fixed_df.replace(_NA_MARKERS, pd.NA)
     return df.replace(_NA_MARKERS, pd.NA)
 
-_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{2}\.\d{2}\.\d{4}(?:\s\d{2}:\d{2}(?::\d{2})?)?|\d{8}|\d{10}(?:\.0+)?)$")
+
+_DATE_RE = re.compile(
+    r"^(?:\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{2}\.\d{2}\.\d{4}(?:\s\d{2}:\d{2}(?::\d{2})?)?|\d{8}|\d{10}(?:\.0+)?)$"
+)
 _NUMERIC_RE = re.compile(r"^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+-]?\d+)?$")
 _CURRENCY_RE = re.compile(r"^(?:[A-Z]{3}|\d{3})$")
 _ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{10}$")
@@ -389,10 +608,12 @@ _DIGITS_ONLY_RE = re.compile(r"^\d+$")
 _OLB_ACC_RE = re.compile(r"^[A-Za-z0-9*]+$")
 _EMPTY_TOKENS = {"", "None", "none", "NONE", "NULL", "null", "NaN", "nan", '""', "''", "(None)", "(none)"}
 
+
 def _empty_mask(series: pd.Series) -> pd.Series:
     return series.isna() | series.astype(str).str.strip().isin(_EMPTY_TOKENS)
 
-def _infer_col_kind(col_name: str, source_id: int, schema_key: Optional[str] = None) -> str:
+
+def _infer_col_kind(col_name: str, source_id: int, schema_key: str | None = None) -> str:
     c = str(col_name).lower().strip()
     if schema_key and schema_key in COLUMN_KINDS_BY_TABLE:
         explicit = COLUMN_KINDS_BY_TABLE[schema_key]
@@ -412,14 +633,44 @@ def _infer_col_kind(col_name: str, source_id: int, schema_key: Optional[str] = N
         return "text"
     if c.endswith("_cur") and not c.endswith("_curr"):
         return "numeric"
-    if any(c == k or c.endswith(f"_{k}") or c.startswith(f"{k}_") for k in ("id", "num", "amount", "volume", "price", "rate", "balance", "sum", "rub", "usd", "delta", "gamma", "vega", "theta", "rho", "strike", "lot", "go", "lk1", "lk2", "ytm", "yto", "ytc", "nkd")):
+    if any(
+        c == k or c.endswith(f"_{k}") or c.startswith(f"{k}_")
+        for k in (
+            "id",
+            "num",
+            "amount",
+            "volume",
+            "price",
+            "rate",
+            "balance",
+            "sum",
+            "rub",
+            "usd",
+            "delta",
+            "gamma",
+            "vega",
+            "theta",
+            "rho",
+            "strike",
+            "lot",
+            "go",
+            "lk1",
+            "lk2",
+            "ytm",
+            "yto",
+            "ytc",
+            "nkd",
+        )
+    ):
         return "numeric"
     return "text"
 
-def _is_critical_col(col_name: str, schema_key: Optional[str]) -> bool:
+
+def _is_critical_col(col_name: str, schema_key: str | None) -> bool:
     if schema_key is None:
         return False
     return str(col_name).lower().strip() in CRITICAL_COLS_BY_TABLE.get(schema_key, set())
+
 
 def _invalid_series_mask(series: pd.Series, col_kind: str, source_id: int, empty: pd.Series) -> pd.Series:
     non_empty = ~empty
@@ -479,10 +730,10 @@ def _invalid_series_mask(series: pd.Series, col_kind: str, source_id: int, empty
             return bad
         fmt_ok = check_sub.str.match(_DATE_RE)
         bad.loc[check_sub.index] = ~fmt_ok
-        
+
         is_unix = check_sub.str.match(r"^\d{10}(?:\.0+)?$")
         valid_fmt = check_sub[fmt_ok & ~is_unix]
-        
+
         if not valid_fmt.empty:
             is_8 = valid_fmt.str.len() == 8
             is_dot = valid_fmt.str.slice(0, 6).str.contains(".", regex=False)
@@ -499,7 +750,8 @@ def _invalid_series_mask(series: pd.Series, col_kind: str, source_id: int, empty
         return bad
     return pd.Series(False, index=series.index)
 
-def _check_table_schema(schema_key: Optional[str], columns: List[str]) -> Tuple[List[str], List[str]]:
+
+def _check_table_schema(schema_key: str | None, columns: list[str]) -> tuple[list[str], list[str]]:
     broken = [str(c) for c in columns if str(c).strip() == "" or str(c).startswith("Unnamed:") or re.search(r"\.\d+$", str(c))]
     if broken:
         return [f"поврежден/отсутствует заголовок ({', '.join(broken)})"], []
@@ -520,15 +772,19 @@ def _check_table_schema(schema_key: Optional[str], columns: List[str]) -> Tuple[
         warnings.append(f"обнаружены лишние столбцы ({', '.join(extra)})")
     return missing_critical, warnings
 
-def _validate_table(table_name: str, df: pd.DataFrame) -> Tuple[pd.DataFrame, dict]:
+
+def _validate_table(table_name: str, df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     source_id = _detect_source_id(table_name)
     schema_key = _resolve_schema_key(table_name)
 
     if "__load_error__" in df.columns:
         err = str(df["__load_error__"].iloc[0])
         return pd.DataFrame(), {
-            "source_id": source_id, "total_rows": 0, "removed_rows": 0,
-            "row_errors": [f"ошибка чтения файла: {err}"], "schema_warnings": [],
+            "source_id": source_id,
+            "total_rows": 0,
+            "removed_rows": 0,
+            "row_errors": [f"ошибка чтения файла: {err}"],
+            "schema_warnings": [],
         }
 
     work_df = _fix_unparsed_dollar_df(df.copy())
@@ -538,8 +794,11 @@ def _validate_table(table_name: str, df: pd.DataFrame) -> Tuple[pd.DataFrame, di
     if missing_critical:
         reason = f"схема: отсутствует критический столбец ({', '.join(missing_critical)})"
         return pd.DataFrame(columns=work_df.columns), {
-            "source_id": source_id, "total_rows": total_rows, "removed_rows": total_rows,
-            "row_errors": [reason], "schema_warnings": schema_warnings,
+            "source_id": source_id,
+            "total_rows": total_rows,
+            "removed_rows": total_rows,
+            "row_errors": [reason],
+            "schema_warnings": schema_warnings,
         }
 
     broken_headers = [c for c in work_df.columns if str(c).startswith("Unnamed:") or re.search(r"\.\d+$", str(c))]
@@ -553,7 +812,7 @@ def _validate_table(table_name: str, df: pd.DataFrame) -> Tuple[pd.DataFrame, di
         for c in empty_cols:
             empty_masks.pop(c, None)
 
-    error_reasons_by_idx: Dict[int, List[str]] = {}
+    error_reasons_by_idx: dict[int, list[str]] = {}
     any_invalid = pd.Series(False, index=work_df.index)
 
     for col in work_df.columns:
@@ -579,13 +838,18 @@ def _validate_table(table_name: str, df: pd.DataFrame) -> Tuple[pd.DataFrame, di
     removed_rows = total_rows - len(clean_df)
 
     return clean_df, {
-        "source_id": source_id, "total_rows": total_rows, "removed_rows": removed_rows,
-        "row_errors": row_errors, "schema_warnings": schema_warnings,
+        "source_id": source_id,
+        "total_rows": total_rows,
+        "removed_rows": removed_rows,
+        "row_errors": row_errors,
+        "schema_warnings": schema_warnings,
     }
+
 
 # 3. Публичная функция
 
-def process_rr_calc(process_id: str, tables: Dict[str, pd.DataFrame]) -> Tuple[pd.DataFrame, List[str]]:
+
+def process_rr_calc(process_id: str, tables: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, list[str]]:
     """Валидация данных для сервиса rr_calc (рыночный риск)."""
     logs = [f"[{process_id}] Запуск валидации данных модуля rr_calc"]
 
@@ -624,15 +888,19 @@ def process_rr_calc(process_id: str, tables: Dict[str, pd.DataFrame]) -> Tuple[p
             continue
         total_all += st["total"]
         removed_all += st["removed"]
-        logs.append(f"{SOURCE_TITLES[sid]}: таблиц={st['tables']}, всего строк={st['total']}, удалено={st['removed']}, валидных={st['total'] - st['removed']}")
+        logs.append(
+            f"{SOURCE_TITLES[sid]}: таблиц={st['tables']}, всего строк={st['total']}, удалено={st['removed']}, валидных={st['total'] - st['removed']}"
+        )
         logs.extend(st["details"])
 
     valid_all = total_all - removed_all
     logs.append(f"[{process_id}] Итого по rr_calc: всего={total_all}, валидных={valid_all}, удалено={removed_all}")
 
-    summary_df = pd.DataFrame([
-        {"Метрика": "rr_calc: Всего проверено строк", "Сумма (RUB)": float(total_all)},
-        {"Метрика": "rr_calc: Валидных строк", "Сумма (RUB)": float(valid_all)},
-        {"Метрика": "rr_calc: Отбраковано строк", "Сумма (RUB)": float(removed_all)},
-    ])
+    summary_df = pd.DataFrame(
+        [
+            {"Метрика": "rr_calc: Всего проверено строк", "Сумма (RUB)": float(total_all)},
+            {"Метрика": "rr_calc: Валидных строк", "Сумма (RUB)": float(valid_all)},
+            {"Метрика": "rr_calc: Отбраковано строк", "Сумма (RUB)": float(removed_all)},
+        ]
+    )
     return summary_df, logs
