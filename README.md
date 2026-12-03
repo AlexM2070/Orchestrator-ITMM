@@ -1,125 +1,140 @@
 # Orchestrator-ITMM
-Репозиторий команды 3, для разработки оркестратора по кейсу №2
 
-## MVP Оркестратора Бизнес-Процессов
+Репозиторий команды 3 для разработки оркестратора по кейсу №2.
 
-Учебный проект по реализации централизованного локального оркестратора пайплайнов данных на Python. Система управляет потоками данных и координирует работу двух расчетных микросервисов:
-1. **`rr_calc`** — Оперативный расчет пруденциального рыночного риска (4 источника: 6 CSV-таблиц и справочный XLSX — атрибутный состав формы 0409634).
-2. **`krs_load`** — Расчет контрагентской кредитной экспозиции / КРС (4 источника, 10 таблиц).
+## Обзор
 
----
+Учебный проект централизованного локального оркестратора пайплайнов данных на Python. Система координирует работу двух расчётных микросервисов:
 
-## Основные возможности MVP
-* **Сквозная трассировка (Data Lineage):** Генерация уникального идентификатора (`Process ID` на базе `uuid4`) при каждом запуске для отслеживания всех этапов прохождения данных.
-* **Локальное хранилище (CSV):** Имитация баз данных источников через строгую иерархию папок с CSV-файлами.
-* **Быстрый ETL-пайплайн:** Чтение, фильтрация и объединение (`merge` / `concat`) таблиц в оперативной памяти с помощью библиотеки `pandas`.
-* **Графический Дашборд (UI):** Современный темный интерфейс на базе `CustomTkinter` с выводом логов выполнения в реальном времени и отображением финального сводного отчета.
+1. **`rr_calc`** — оперативный расчёт пруденциального рыночного риска (4 источника, 7 CSV-таблиц).
+2. **`krs_load`** — расчёт контрагентской кредитной экспозиции / КРС (4 источника, 10 таблиц).
 
----
+## Целевая архитектура и путь данных
 
-## Архитектура и структура проекта
+```text
+сырые файлы (raw) → проверка и сортировка (clean / quarantine) → простой расчёт (mart) → запись истории в SQLite
+```
+
+Путь данных в проекте:
+
+```text
+data/                              # эталонные сырые данные (Участник 1)
+data_work/                         # рабочая копия данных, в которую инжектор поломок вносит дефекты
+  └── <service>/                   #   (генерируется, в git не хранится)
+output/<process_id>/<service>/     # слои прогона (генерируются, в git не хранятся)
+  ├── clean/                       #   валидные строки после проверки
+  └── quarantine/                  #   отбракованные строки (+ source_row_num, error_reason)
+mart (отчёт)                       # сводный DataFrame с колонками REPORT_COLUMNS, показывается в UI
+db/orchestrator.db                 # история прогонов пайплайна и запусков сервисов (SQLite)
+```
+
+Сервисы читают данные из `data_work/`, если эта папка существует, иначе — из `data/`.
+
+## Основные возможности
+
+* **Параллельный запуск сервисов** через `concurrent.futures.ThreadPoolExecutor` (по потоку на сервис); пайплайн выполняется в фоновом потоке, окно `CustomTkinter` не зависает.
+* **Политика ошибок `PIPELINE_POLICY`**: `max_retries` — повторная попытка при неожиданном исключении чтения/обработки, `retry_delay_sec` — пауза между попытками, `fail_fast` — при `True` падение одного сервиса отменяет запуск остальных. Бизнес-/схемные ошибки (статус `FAILED` в `ServiceOutput`) повторно не прогоняются.
+* **Три итоговых статуса прогона**: `SUCCESS` (все сервисы успешны), `WARNING` (есть предупреждения/отбраковки), `FAILED` (хотя бы один сервис упал).
+* **Сквозная трассировка (Data Lineage)**: уникальный `process_id` вида `PROC-YYYYMMDD-HHMMSS-XXXXXX` на каждый прогон; слои сохраняются в `output/<process_id>/`.
+* **История запусков в SQLite**: карточки прогонов (`pipeline_runs`) и сервисов (`service_runs`) в `db/orchestrator.db`, отображаются в UI.
+* **Отказ от парсинга логов**: статус, счётчики строк, витрина и слои берутся только из объекта `ServiceOutput`.
+
+## Структура проекта
 
 ```text
 Orchestrator-ITMM/
-├── data/                        # Локальная база данных (CSV-источники)
-│   ├── rr_calc/                 # Сырые данные для сервиса рыночного риска
-│   │   ├── source_1/            # 1 справочный файл .csv (атрибутный состав ф. 0409634)
-│   │   ├── source_2/            # 2 файла .csv (Calypso: котировки + позиции)
-│   │   ├── source_3/            # 2 файла .csv (Cbonds: выпуски + акции)
-│   │   └── source_4/            # 2 файла .csv (Calypso: сделки + амортизация)
-│   └── krs_load/                # Сырые данные для сервиса кредитной экспозиции
-│       ├── source_1/            # 2 файла .csv (ads_tis_*)
-│       ├── source_2/            # 4 файла .csv (cbonds_*)
-│       ├── source_3/            # 2 файла .csv (ukvoodm_*)
-│       └── source_4/            # 2 файла .csv (olb_*)
-├── src/                         # Исходный код модулей системы
-│   ├── __init__.py              # Инициализатор пакета Python
-│   ├── data_loader.py           # Модуль чтения и парсинга CSV в DataFrame
-│   ├── service_rr.py            # Бизнес-логика и валидация данных сервиса rr_calc
-│   ├── service_krs.py           # Бизнес-логика и валидация данных сервиса krs_load
-│   └── dashboard.py             # Графический интерфейс пользователя (UI)
-├── .gitignore                   # Исключения для Git (кэш, venv, настройки IDE)
-├── pyproject.toml               # Конфигурация линтера/форматтера ruff
-├── requirements.txt             # Список внешних зависимостей проекта
-├── README.md                    # Документация проекта
-├── res.md                       # Отчет о полном анализе кода проекта
-└── main.py                      # Точка входа (Ядро оркестратора)
+├── data/                        # эталонные сырые CSV (Участник 1)
+├── data_work/                   # рабочая копия данных + дефекты (генерируется)
+├── output/                      # слои clean / quarantine по прогонам (генерируется)
+├── db/orchestrator.db           # локальная БД SQLite с историей (генерируется)
+├── scripts/
+│   └── fault_injector.py        # инжектор неисправностей и сброс рабочих данных (Участник 1)
+├── src/
+│   ├── __init__.py
+│   ├── models.py                # единые контракты данных (dataclass'ы, Literal, REPORT_COLUMNS)
+│   ├── storage.py               # слой хранения истории в SQLite (Участник 6)
+│   ├── data_loader.py           # чтение raw и сохранение слоёв clean/quarantine (Участник 2)
+│   ├── validator.py             # общий модуль проверки таблиц по паспортам (Участники 3 и 4)
+│   ├── service_rr.py            # расчёт рыночного риска rr_calc (Участник 3)
+│   ├── service_krs.py           # расчёт кредитной экспозиции krs_load (Участник 4)
+│   └── dashboard.py             # графический интерфейс CustomTkinter (Участник 5)
+├── .gitignore                   # исключения для Git (кэш, venv, data_work/, output/, db/, *.db)
+├── pyproject.toml               # конфигурация линтера/форматтера ruff
+├── requirements.txt             # список внешних зависимостей проекта
+├── README.md                    # документация проекта
+└── main.py                      # ядро оркестратора (Участник 6)
 ```
+
+## Единые контракты данных (`src/models.py`)
+
+| Контракт | Назначение |
+| :--- | :--- |
+| `ServiceStatus`, `FinalStatus`, `LogLevel` | `Literal`-типы статусов и уровней логов |
+| `REPORT_COLUMNS = ["Метрика", "Значение", "Ед. изм."]` | Единый формат витрины (отчёта) |
+| `TableSchemaConfig` | Паспорт таблицы, передаваемый в общий `validator.py` |
+| `TableValidationResult` | Результат валидации одной таблицы (clean/quarantine, ошибки) |
+| `ServiceOutput` | Возврат `process_rr_calc` / `process_krs_load` в `main.py` |
+| `ServiceRunResult` | Карточка запуска сервиса для SQLite и UI |
+
+## Хранилище истории (`src/storage.py`)
+
+Локальная БД SQLite на стандартной библиотеке `sqlite3` (без ORM):
+
+* Таблица `pipeline_runs`: `process_id`, `mode` (`all` / имя сервиса), `status`, `started_at`, `duration_sec`, `total_rejected_rows`, `error_message`.
+* Таблица `service_runs`: `process_id`, `service_name`, `status`, `started_at`, `finished_at`, `duration_sec`, `tables_count`, `total_rows`, `valid_rows`, `rejected_rows`, `error_message`.
+* Потокобезопасность: `threading.Lock()` + короткоживущие соединения на каждую операцию (сервисы выполняются параллельно).
+* Публичные функции: `init_db`, `create_pipeline_run`, `finish_pipeline_run`, `save_service_run`, `get_pipeline_history`, `get_service_runs`.
 
 ---
 
 ## Установка и запуск
 
-Для работы проекта требуется установленный **Python 3.10+**.
+Требуется **Python 3.11+**.
 
-### 1. Клонирование репозитория
 ```bash
-git clone <URL_вашего_репозитория>
-cd Orchestrator-ITMM
-```
-
-### 2. Создание и активация виртуального окружения (Рекомендуется)
-* **Для Windows (PowerShell):**
-  ```powershell
-  python -m venv .venv
-  .venv\Scripts\Activate.ps1
-  ```
-  *(Если возникает ошибка прав доступа в PowerShell, выполните: `Set-ExecutionPolicy Unrestricted -Scope Process`)*
-
-* **Для Windows (CMD):**
-  ```cmd
-  python -m venv .venv
-  .venv\Scripts\activate.bat
-  ```
-
-* **Для macOS / Linux:**
-  ```bash
-  python3 -m venv .venv
-  source .venv/bin/activate
-  ```
-
-### 3. Установка зависимостей
-Установите необходимые библиотеки (`pandas` и `customtkinter`) из файла конфигурации:
-```bash
+python -m venv .venv
+.venv\Scripts\activate        # Windows (PowerShell)
+source .venv/bin/activate     # macOS / Linux
 pip install -r requirements.txt
-```
-*(Если команда `pip` не распознается, используйте: `python -m pip install -r requirements.txt`)*
-
-### 4. Запуск приложения
-```bash
 python main.py
 ```
-*(Если команда `python` не найдена — используйте `py main.py`.)*
 
----
+*(Windows PowerShell: при ошибке прав выполните `Set-ExecutionPolicy Unrestricted -Scope Process`.)*
 
-## Сценарий тестирования и демонстрации
+## Демонстрация поломок и восстановления (`scripts/fault_injector.py`)
 
-Чтобы продемонстрировать работу, выполните следующие шаги:
+Участник 1 предоставляет инжектор неисправностей для демонстрации устойчивости пайплайна:
 
-1. Запустите программу (`python main.py`) и нажмите кнопку **«Запустить сквозной процесс»**.
-2. Обратите внимание на сгенерированный `Process ID`, логи загрузки таблиц и итоговые суммы в отчете.
-3. Закройте окно приложения.
-4. Откройте любой исходный CSV-файл в папке `data/` (например, через Excel или блокнот) и измените несколько числовых значений или удалите пару строк. Сохраните файл.
-5. Снова запустите `python main.py` и нажмите кнопку запуска.
-6. Система сгенерирует **новый `Process ID`**, перечитает обновленные файлы и выведет **пересчитанный результат**.
+```python
+reset_work_data(source_dir="data", work_dir="data_work")  # копирование эталонных данных в рабочую папку
+list_scenarios()                                          # доступные сценарии поломок
+inject_fault(scenario, work_dir="data_work")              # внесение дефекта в рабочие данные
+```
 
----
+Сценарий демонстрации:
+
+1. `reset_work_data()` — подготовить чистые рабочие данные (пайплайн начинает читать `data_work/`).
+2. `inject_fault("<сценарий>")` — внести поломку (битый файл, отсутствие критической колонки, мусорные значения).
+3. Запустить `python main.py` и нажать кнопку запуска: сервис вернёт статус `WARNING`/`FAILED`, отбракованные строки попадут в `output/<process_id>/<service>/quarantine/`, история прогона — в `db/orchestrator.db`.
+4. `reset_work_data()` — восстановить данные и показать успешный прогон.
+
+Кнопки сценариев поломок также доступны в окне приложения (UI получает коллбэки через `fault_callbacks`).
 
 ## Распределение ролей в команде и контракты
 
-Разработка ведется параллельно по методологии **Contract-Driven Development**. Каждый участник отвечает за свой изолированный модуль:
+Разработка ведётся параллельно по методологии **Contract-Driven Development**. Эталон контрактов — `src/models.py`.
 
-| Роль | Зона ответственности (Файлы) | Контракт (Вход -> Выход) |
+| Роль | Зона ответственности (Файлы) | Контракт (Вход → Выход) |
 | :--- | :--- | :--- |
-| **Участник 1**<br>*Data Engineer* | Папка `data/` | Очистка данных от мусорных значений, формирование строгой структуры папок и CSV. |
-| **Участник 2**<br>*Data Loader* | `src/data_loader.py` | `load_service_data(service_name: str) -> dict[str, pd.DataFrame]` |
-| **Участник 3**<br>*ETL Developer 1* | `src/service_rr.py` | `process_rr_calc(process_id: str, tables: dict) -> tuple[pd.DataFrame, list[str]]` |
-| **Участник 4**<br>*ETL Developer 2* | `src/service_krs.py` | `process_krs_load(process_id: str, tables: dict) -> tuple[pd.DataFrame, list[str]]` |
-| **Участник 5**<br>*Frontend / UI* | `src/dashboard.py` | Класс `OrchestratorUI`. Методы `append_log(msg: str)` и `show_result_table(df: pd.DataFrame)`. |
-| **Участник 6**<br>*Team Lead / Core* | `main.py`, Git | Генерация `uuid`, сборка всех модулей в единый пайплайн `run_pipeline()`, разрешение конфликтов в Git. |
+| **Участник 1**<br>*Data Engineer* | `data/`, `data_work/`, `scripts/fault_injector.py` | `reset_work_data(...)`, `inject_fault(...)`, `list_scenarios()` |
+| **Участник 2**<br>*Data Loader* | `src/data_loader.py`, `output/` | `load_service_data(service_name, data_root=None, log_callback=None) -> dict[str, pd.DataFrame]`; `save_service_layers(process_id, service_name, clean, quarantine, output_root="output", log_callback=None) -> dict[str, str]` |
+| **Участники 3 и 4**<br>*ETL + Validator* | `src/validator.py`, `src/service_rr.py`, `src/service_krs.py` | `process_rr_calc(process_id, tables) -> ServiceOutput`; `process_krs_load(process_id, tables) -> ServiceOutput`; валидатор работает по `TableSchemaConfig` и возвращает `TableValidationResult` |
+| **Участник 5**<br>*Frontend / UI* | `src/dashboard.py` | `OrchestratorUI(run_all_callback, service_callbacks, history_provider, fault_callbacks=None)` с методами `set_process_id`, `append_log(msg, level)`, `update_service_status`, `show_result_table`, `set_pipeline_status`, `refresh_history` |
+| **Участник 6**<br>*Team Lead / Core* | `src/models.py`, `src/storage.py`, `main.py`, `.gitignore`, `README.md` | Контракты данных, SQLite-хранилище, параллельная оркестрация с политиками ошибок |
 
 ### Важные правила для разработчиков:
-1. **Не меняйте названия функций и типы возвращаемых данных** (контракты) без согласования с командой, иначе сломается сборка в `main.py`.
-2. **Не переименовывайте папки и CSV-файлы** в директории `data/` без согласования с командой.
-3. Перед отправкой кода в репозиторий (`git push`) убедитесь, что вы не добавляете лишние файлы (папки `.venv/`, `__pycache__/`, `.idea/`, `.vscode/` уже внесены в `.gitignore`).
+
+1. **Не меняйте контракты** (имена функций, сигнатуры, `Literal`-типы и имена полей `dataclass`'ов из `src/models.py`) без согласования с командой.
+2. **Не переименовывайте папки и CSV-файлы** в `data/` без согласования с Участником 1.
+3. Линтер/форматтер запускайте **только точечно на своих файлах** (`ruff check src/<ваш_модуль>.py`), не по всему репозиторию.
+4. В git не должны попадать `data_work/`, `output/`, `db/`, `*.db`, `.venv/`, `__pycache__/` (исключения — в `.gitignore`).
