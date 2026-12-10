@@ -7,9 +7,9 @@ import pandas as pd
 
 from src.models import FinalStatus, TableSchemaConfig, TableValidationResult
 
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?$")
+_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?|\d{2}\.\d{2}\.\d{4}|\d{8}|\d{10}(?:\.0+)?)$")
 _ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
-_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_CODE_RE = re.compile(r"^[A-Za-z0-9.*_-]{1,64}$") 
 _CURRENCY_RE = re.compile(r"^(?:[A-Z]{3}|\d{3})$")
 
 
@@ -82,8 +82,12 @@ def _check_value_kind(series: pd.Series, kind: str) -> pd.Series:
     if kind == "date":
         vals = series.astype(str).str.strip()
         ok = vals.str.match(_DATE_RE, na=False)
-        parsed = pd.to_datetime(vals, errors="coerce")
-        return non_missing & (~(ok & parsed.notna()))
+        
+        is_unix = vals.str.match(r"^\d{10}(?:\.0+)?$", na=False)
+        parsed = pd.to_datetime(vals.where(~is_unix), errors="coerce")
+        
+        valid_date = ok & (parsed.notna() | is_unix)
+        return non_missing & (~valid_date)
 
     if kind == "isin":
         vals = series.astype(str).str.strip().str.upper()
@@ -136,8 +140,9 @@ def validate_table(
             critical_errors=[msg],
         )
 
-    if "_load_error_" in df.columns and len(df) > 0:
-        err_val = str(df["_load_error_"].iloc[0])
+    err_col = next((c for c in ("__load_error__", "_load_error_") if c in df.columns), None)
+    if err_col and len(df) > 0:
+        err_val = str(df[err_col].iloc[0])
         msg = f"Ошибка загрузки '{table_name}': {err_val}"
         q_all = df.copy()
         q_all["source_row_num"] = [i + 2 for i in range(len(q_all))]
